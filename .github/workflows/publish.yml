@@ -1,0 +1,101 @@
+name: Publish Flyt
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+
+permissions:
+  contents: write
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: publish-flyt
+  queue: max
+
+jobs:
+  publish:
+    if: ${{ !github.event.deleted }}
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Test and build Flyt
+        run: |
+          swift test
+          make build VERSION="${GITHUB_REF_NAME#v}" VERSION_BUNDLE="$GITHUB_RUN_NUMBER"
+          lipo -verify_arch arm64 build/Flyt.app/Contents/MacOS/Flyt
+          lipo -verify_arch x86_64 build/Flyt.app/Contents/MacOS/Flyt
+
+      - name: Sign and archive Flyt
+        env:
+          P12_CERTIFICATE_BASE64: ${{ secrets.P12_CERTIFICATE_BASE64 }}
+          P12_CERTIFICATE_PASSWORD: ${{ secrets.P12_CERTIFICATE_PASSWORD }}
+          P12_CERTIFICATE_NAME: ${{ secrets.P12_CERTIFICATE_NAME || vars.P12_CERTIFICATE_NAME }}
+        run: |
+          : "${P12_CERTIFICATE_BASE64:?Missing P12_CERTIFICATE_BASE64}"
+          : "${P12_CERTIFICATE_PASSWORD?Missing P12_CERTIFICATE_PASSWORD}"
+          : "${P12_CERTIFICATE_NAME:?Missing P12_CERTIFICATE_NAME}"
+          certificate="$RUNNER_TEMP/flyt.p12"
+          keychain="$RUNNER_TEMP/flyt.keychain-db"
+          keychain_password="$(openssl rand -hex 32)"
+          trap 'security delete-keychain "$keychain" >/dev/null 2>&1 || true; rm -f "$certificate"' EXIT
+
+          printf '%s' "$P12_CERTIFICATE_BASE64" | base64 --decode > "$certificate"
+          security create-keychain -p "$keychain_password" "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          security import "$certificate" -k "$keychain" -P "$P12_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_password" "$keychain" >/dev/null
+
+          codesign --force --timestamp=none --keychain "$keychain" --sign "$P12_CERTIFICATE_NAME" \
+            --entitlements Packaging/Flyt.entitlements build/Flyt.app
+          codesign --verify --strict build/Flyt.app
+          ditto -c -k --sequesterRsrc --keepParent build/Flyt.app Flyt-macos.zip
+
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release download "$GITHUB_REF_NAME" --pattern Flyt-macos.zip --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" Flyt-macos.zip --verify-tag --generate-notes
+          fi
+
+      - name: Check out Homebrew tap
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: mishamyrt/homebrew-tap
+          token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          path: tap
+
+      - name: Publish Homebrew cask
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          if [[ -f tap/Casks/flyt.rb ]]; then
+            current="$(sed -nE 's/^  version "([0-9]+\.[0-9]+\.[0-9]+)"$/\1/p' tap/Casks/flyt.rb)"
+            if [[ -n "$current" ]] && ruby -e 'exit(Gem::Version.new(ARGV[0]) > Gem::Version.new(ARGV[1]) ? 0 : 1)' "$current" "$version"; then
+              echo "The tap already has Flyt $current."
+              exit 0
+            fi
+          fi
+          sha256="$(shasum -a 256 Flyt-macos.zip | cut -d ' ' -f 1)"
+          mkdir -p tap/Casks
+          sed -e "s|@VERSION@|$version|g" \
+              -e "s|@SHA256@|$sha256|g" \
+              -e "s|@REPOSITORY@|$GITHUB_REPOSITORY|g" \
+              Packaging/flyt.rb.tpl > tap/Casks/flyt.rb
+          ruby -c tap/Casks/flyt.rb
+          git -C tap add Casks/flyt.rb
+          if git -C tap diff --cached --quiet; then
+            exit 0
+          fi
+          git -C tap -c user.name='github-actions[bot]' \
+            -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit -m "Update Flyt to $version"
+          git -C tap push

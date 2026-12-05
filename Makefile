@@ -23,3 +23,16 @@ build: Packaging/Info.plist
 Packaging/Info.plist: Packaging/Info.plist.tpl
 	@sed -e "s/{%APP_VERSION%}/$(VERSION)/g" -e "s/{%APP_BUILD%}/$(VERSION_BUNDLE)/g" "$<" > "$@"
 	@plutil -lint "$@" > /dev/null
+
+.PHONY: publish
+publish:
+	@git add Makefile
+	@git commit -m "chore: release ${VERSION} 🔥"
+	@git tag "v${VERSION}"
+	@git-cliff -o CHANGELOG.md
+	@git tag -d "v${VERSION}"
+	@git add CHANGELOG.md
+	@git commit --amend --no-edit
+	@git tag -a "v${VERSION}" -m "release v${VERSION}"
+	@git push
+	@git push --tags
