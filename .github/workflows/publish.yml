@@ -19,7 +19,7 @@ concurrency:
 jobs:
   publish:
     if: ${{ !github.event.deleted }}
-    runs-on: macos-26
+    runs-on: xcode-27
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -29,10 +29,16 @@ jobs:
         run: |
           swift test
           make build VERSION="${GITHUB_REF_NAME#v}" VERSION_BUNDLE="$GITHUB_RUN_NUMBER"
-          lipo -verify_arch arm64 build/Flyt.app/Contents/MacOS/Flyt
-          lipo -verify_arch x86_64 build/Flyt.app/Contents/MacOS/Flyt
+          architectures="$(lipo -archs build/Flyt.app/Contents/MacOS/Flyt)"
+          for required in arm64 x86_64; do
+            if [[ " $architectures " != *" $required "* ]]; then
+              echo "Missing $required architecture in Flyt (found: $architectures)." >&2
+              exit 1
+            fi
+          done
 
       - name: Sign and archive Flyt
+        timeout-minutes: 3
         env:
           P12_CERTIFICATE_BASE64: ${{ secrets.P12_CERTIFICATE_BASE64 }}
           P12_CERTIFICATE_PASSWORD: ${{ secrets.P12_CERTIFICATE_PASSWORD }}
@@ -41,20 +47,53 @@ jobs:
           : "${P12_CERTIFICATE_BASE64:?Missing P12_CERTIFICATE_BASE64}"
           : "${P12_CERTIFICATE_PASSWORD?Missing P12_CERTIFICATE_PASSWORD}"
           : "${P12_CERTIFICATE_NAME:?Missing P12_CERTIFICATE_NAME}"
+          umask 077
           certificate="$RUNNER_TEMP/flyt.p12"
+          public_certificate="$RUNNER_TEMP/flyt-signing.pem"
           keychain="$RUNNER_TEMP/flyt.keychain-db"
           keychain_password="$(openssl rand -hex 32)"
-          trap 'security delete-keychain "$keychain" >/dev/null 2>&1 || true; rm -f "$certificate"' EXIT
+          cleanup() {
+            security delete-keychain "$keychain" >/dev/null 2>&1 || true
+            rm -f "$certificate" "$public_certificate"
+          }
+          trap cleanup EXIT
 
           printf '%s' "$P12_CERTIFICATE_BASE64" | base64 --decode > "$certificate"
+          echo "Importing P12 into the temporary keychain"
           security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
           security unlock-keychain -p "$keychain_password" "$keychain"
           security import "$certificate" -k "$keychain" -P "$P12_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
-          security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_password" "$keychain" >/dev/null
+          echo "Granting codesign access to the private key"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$keychain_password" "$keychain" >/dev/null
+          security list-keychains -d user -s "$keychain" "$HOME/Library/Keychains/login.keychain-db"
 
-          codesign --force --timestamp=none --keychain "$keychain" --sign "$P12_CERTIFICATE_NAME" \
+          echo "Trusting the signing certificate in the temporary keychain"
+          security find-certificate -p "$keychain" > "$public_certificate"
+          sudo -n security add-trusted-cert -d -r trustRoot -p codeSign -k "$keychain" "$public_certificate"
+
+          identity="$(security find-identity -v -p codesigning "$keychain" |
+            awk -v name="$P12_CERTIFICATE_NAME" '
+              $1 ~ /^[0-9]+\)$/ && length($2) == 40 {
+                sole = $2
+                count++
+                if (index($0, "\"" name "\"")) { named = $2; matches++ }
+              }
+              END {
+                if (matches == 1) print named
+                else if (count == 1) print sole
+              }
+            ')"
+          if [[ -z "$identity" ]]; then
+            echo "::error::The P12 must contain a valid code-signing certificate with its private key. Set P12_CERTIFICATE_NAME to the exact certificate name if it contains multiple valid identities."
+            exit 1
+          fi
+
+          echo "Signing Flyt with the imported identity"
+          codesign --force --timestamp=none --sign "$identity" \
             --entitlements Packaging/Flyt.entitlements build/Flyt.app
           codesign --verify --strict build/Flyt.app
+          echo "Archiving signed Flyt"
           ditto -c -k --sequesterRsrc --keepParent build/Flyt.app Flyt-macos.zip
 
       - name: Publish GitHub release

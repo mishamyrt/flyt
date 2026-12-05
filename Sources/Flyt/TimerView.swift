@@ -19,6 +19,12 @@ struct TimerView: View {
     @FocusState private var editingFlowName: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    init(model: TimerModel, close: @escaping () -> Void, resize: @escaping (CGSize, Bool) -> Void) {
+        self.model = model
+        self.close = close
+        self.resize = resize
+    }
+
     private var session: Session { model.session }
     private var rest: Bool { session.phase == .rest }
     private var running: Bool { session.deadline != nil }
