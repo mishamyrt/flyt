@@ -13,7 +13,9 @@ build: Packaging/Info.plist
 	mkdir -p "$(TARGET_CONTENTS)/MacOS" "$(TARGET_CONTENTS)/Resources"
 	install -m 755 "$$(swift build $(RELEASE_ARGS) --show-bin-path)/Flyt" "$(TARGET_CONTENTS)/MacOS/Flyt"
 	cp Packaging/Info.plist "$(TARGET_CONTENTS)/Info.plist"
-	xcrun --sdk macosx actool --compile "$(TARGET_CONTENTS)/Resources" --platform macosx \
+	xcrun --sdk macosx actool \
+	    --compile "$(TARGET_CONTENTS)/Resources" \
+		--platform macosx \
 		--minimum-deployment-target "$$(plutil -extract LSMinimumSystemVersion raw "$(TARGET_CONTENTS)/Info.plist")" \
 		Packaging/AppIcon.icon
 	rm -f "$(TARGET_CONTENTS)/Resources/AppIcon.icns"
