@@ -1,17 +1,25 @@
+.DEFAULT_GOAL := build
+
+VERSION := 0.1.0
+VERSION_BUNDLE := 1
+
+TARGET := build/Flyt.app
+TARGET_CONTENTS := $(TARGET)/Contents
+RELEASE_ARGS := -c release --arch arm64 --arch x86_64
+
 .PHONY: build
-
-app := build/Flyt.app
-contents := $(app)/Contents
-release := -c release --arch arm64 --arch x86_64
-
-build:
-	swift build $(release) --product Flyt
-	mkdir -p "$(contents)/MacOS" "$(contents)/Resources"
-	install -m 755 "$$(swift build $(release) --show-bin-path)/Flyt" "$(contents)/MacOS/Flyt"
-	cp Packaging/Info.plist "$(contents)/Info.plist"
-	xcrun --sdk macosx actool --compile "$(contents)/Resources" --platform macosx \
-		--minimum-deployment-target "$$(plutil -extract LSMinimumSystemVersion raw "$(contents)/Info.plist")" \
+build: Packaging/Info.plist
+	swift build $(RELEASE_ARGS) --product Flyt
+	mkdir -p "$(TARGET_CONTENTS)/MacOS" "$(TARGET_CONTENTS)/Resources"
+	install -m 755 "$$(swift build $(RELEASE_ARGS) --show-bin-path)/Flyt" "$(TARGET_CONTENTS)/MacOS/Flyt"
+	cp Packaging/Info.plist "$(TARGET_CONTENTS)/Info.plist"
+	xcrun --sdk macosx actool --compile "$(TARGET_CONTENTS)/Resources" --platform macosx \
+		--minimum-deployment-target "$$(plutil -extract LSMinimumSystemVersion raw "$(TARGET_CONTENTS)/Info.plist")" \
 		Packaging/AppIcon.icon
-	rm -f "$(contents)/Resources/AppIcon.icns"
-	cp -R Assets "$(contents)/Resources/"
-	codesign --force --sign - --entitlements Packaging/Flyt.entitlements "$(app)"
+	rm -f "$(TARGET_CONTENTS)/Resources/AppIcon.icns"
+	cp -R Assets "$(TARGET_CONTENTS)/Resources/"
+	codesign --force --sign - --entitlements Packaging/Flyt.entitlements "$(TARGET)"
+
+Packaging/Info.plist: Packaging/Info.plist.tpl
+	@sed -e "s/{%APP_VERSION%}/$(VERSION)/g" -e "s/{%APP_BUILD%}/$(VERSION_BUNDLE)/g" "$<" > "$@"
+	@plutil -lint "$@" > /dev/null

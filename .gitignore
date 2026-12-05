@@ -1,4 +1,5 @@
 /build/
 /.build/
 /.swiftpm/
+/Packaging/Info.plist
 .DS_Store
