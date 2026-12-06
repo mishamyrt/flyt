@@ -1,6 +1,6 @@
 .DEFAULT_GOAL := build
 
-VERSION := 0.1.0
+VERSION := 0.2.0
 VERSION_BUNDLE := 1
 
 TARGET := build/Flyt.app

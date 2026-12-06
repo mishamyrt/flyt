@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.0](https://github.com/mishamyrt/flyt/compare/v0.1.0..v0.2.0) - 2026-12-06
+
+### 🚀 Features
+
+- Add web server
+
 ## [0.1.0](https://github.com/mishamyrt/flyt/compare/..v0.1.0) - 2026-12-05
 
 ### 🐛 Bug Fixes
