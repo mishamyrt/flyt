@@ -11,5 +11,6 @@
     <key>CFBundleVersion</key><string>{%APP_BUILD%}</string>
     <key>LSMinimumSystemVersion</key><string>26.0</string>
     <key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
+    <key>NSLocalNetworkUsageDescription</key><string>Flyt shares its timer with devices on your local network when you enable the server.</string>
 </dict>
 </plist>

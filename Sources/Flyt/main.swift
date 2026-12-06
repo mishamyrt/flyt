@@ -38,6 +38,7 @@ private final class TimerPanel: NSPanel {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let model = TimerModel()
+    private lazy var server = TimerServer(model: model)
     private var panel: NSPanel!
     private var statusItem: NSStatusItem?
     private var statusUpdates: AnyCancellable?
@@ -67,7 +68,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panel.level = .floating
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.isReleasedWhenClosed = false
-        let content = NSHostingView(rootView: TimerView(model: model, close: { [weak self] in
+        let content = NSHostingView(rootView: TimerView(model: model, server: server, close: { [weak self] in
             self?.panel.close()
         }, resize: resizePanel))
         content.safeAreaRegions = []
@@ -100,6 +101,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        server.stop()
         model.suspend()
     }
 

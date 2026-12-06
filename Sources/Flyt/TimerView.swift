@@ -1,3 +1,5 @@
+import AppKit
+import CoreImage.CIFilterBuiltins
 import SwiftUI
 
 private let paper = Color(red: 0.974, green: 0.974, blue: 0.980)
@@ -8,6 +10,7 @@ struct TimerView: View {
     static let fullSize = CGSize(width: 388, height: 292)
     static let compactSize = CGSize(width: 208, height: 106)
     @ObservedObject var model: TimerModel
+    let server: TimerServer
     let close: () -> Void
     let resize: (CGSize, Bool) -> Void
     private var compact = State(initialValue: false)
@@ -19,8 +22,9 @@ struct TimerView: View {
     @FocusState private var editingFlowName: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    init(model: TimerModel, close: @escaping () -> Void, resize: @escaping (CGSize, Bool) -> Void) {
+    init(model: TimerModel, server: TimerServer, close: @escaping () -> Void, resize: @escaping (CGSize, Bool) -> Void) {
         self.model = model
+        self.server = server
         self.close = close
         self.resize = resize
     }
@@ -45,7 +49,8 @@ struct TimerView: View {
             if compact.wrappedValue {
                 compactView
             } else if settings.wrappedValue != nil {
-                SettingsView(preferences: $model.preferences, page: settings.projectedValue, previewSound: model.playSound)
+                SettingsView(preferences: $model.preferences, page: settings.projectedValue,
+                             server: server, previewSound: model.playSound)
             } else {
                 VStack(spacing: 0) {
                     phaseTitle
@@ -260,11 +265,13 @@ private enum SettingsPage: String {
     case notifications = "Notifications"
     case launch = "Launch"
     case appearance = "Appearance"
+    case server = "Server"
 }
 
 private struct SettingsView: View {
     @Binding var preferences: Preferences
     @Binding var page: SettingsPage?
+    @ObservedObject var server: TimerServer
     let previewSound: (CompletionSound) -> Void
 
     var body: some View {
@@ -290,6 +297,7 @@ private struct SettingsView: View {
                     case .notifications: notifications
                     case .launch: launch
                     case .appearance: appearance
+                    case .server: serverSettings
                     }
                 }
                 .padding(.horizontal, 16)
@@ -330,6 +338,8 @@ private struct SettingsView: View {
                 navigationRow(.launch, icon: "power")
                 divider
                 navigationRow(.appearance, icon: "circle.lefthalf.filled")
+                divider
+                navigationRow(.server, icon: "network")
             }
         }
     }
@@ -379,6 +389,53 @@ private struct SettingsView: View {
                 switchRow("Show Colored Icon During Break", $preferences.showColoredBreakIcon)
             }
         }
+    }
+
+    private var serverSettings: some View {
+        VStack(spacing: 16) {
+            card {
+                switchRow("Enable Server", Binding(get: { server.enabled }, set: server.setEnabled))
+            }
+            switch server.status {
+            case .off:
+                EmptyView()
+            case .starting:
+                ProgressView().accessibilityLabel("Starting server")
+            case .listening(let url):
+                if let url {
+                    if let image = qrCode(for: url) {
+                        Image(decorative: image, scale: 1)
+                            .interpolation(.none)
+                            .resizable()
+                            .frame(width: 192, height: 192)
+                            .padding(18)
+                            .background(.white, in: RoundedRectangle(cornerRadius: 16))
+                    }
+                    Text("Scan the QR code on a device connected to the same network.")
+                        .multilineTextAlignment(.center)
+                        .foregroundStyle(.secondary)
+                    Button("Copy Timer Address") {
+                        let pasteboard = NSPasteboard.general
+                        pasteboard.clearContents()
+                        pasteboard.setString(url.absoluteString, forType: .string)
+                    }
+                } else {
+                    Text("Connect this Mac to Wi-Fi or Ethernet to get a QR code.")
+                        .foregroundStyle(.secondary)
+                }
+            case .failed(let reason):
+                Text("Couldn’t start the server. \(reason)")
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private func qrCode(for url: URL) -> CGImage? {
+        let filter = CIFilter.qrCodeGenerator()
+        filter.message = Data(url.absoluteString.utf8)
+        guard let output = filter.outputImage else { return nil }
+        return CIContext().createCGImage(output, from: output.extent)
     }
 
     private var divider: some View { Divider().opacity(0.5) }

@@ -43,6 +43,22 @@ final class TimerModel: ObservableObject {
         schedule()
     }
 
+    func setRunning(_ running: Bool) {
+        let now = Date()
+        if (currentSession(at: now).deadline != nil) != running {
+            session.toggle(at: now)
+            schedule()
+        }
+    }
+
+    func currentSession(at now: Date) -> Session {
+        if let deadline = session.deadline, deadline <= now {
+            advance(to: now)
+            schedule()
+        }
+        return session
+    }
+
     func step(forward: Bool) {
         advance(to: Date())
         session.step(forward: forward, preferences: preferences)
